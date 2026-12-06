@@ -5,6 +5,7 @@ import {
   previewContours,
   traceSmoothContours,
   trimToContent,
+  TEXT_MAX_LONG_EDGE,
   type Contour
 } from './image-trace'
 import { DEFAULT_CUT, type ImageSource, type Placement } from './types'
@@ -73,6 +74,25 @@ describe('trimToContent', () => {
   it('leaves an already-tight image alone', () => {
     const solid = image(8, 8, () => 0) // all cut → fills the frame
     expect(trimToContent(solid, DEFAULT_CUT)).toBe(solid)
+  })
+})
+
+describe('trace resolution cap (sharper text)', () => {
+  // A big filled disc: a curve whose fidelity depends on the trace resolution.
+  const R = 480
+  const disc = image(1000, 1000, (x, y) => (Math.hypot(x - 500, y - 500) <= R ? 0 : 255))
+
+  it('keeps more curve detail at the text cap than the 400px default', () => {
+    const low = traceSmoothContours(disc, cut(0), [20, 20], 400)
+    const high = traceSmoothContours(disc, cut(0), [20, 20], TEXT_MAX_LONG_EDGE)
+    const pts = (rings: Contour[]): number => rings.reduce((n, r) => n + r.length, 0)
+    // The higher cap resolves the circle with many more boundary points…
+    expect(pts(high)).toBeGreaterThan(pts(low) * 1.5)
+    // …and both still trace one closed ring of about the true area.
+    expect(high).toHaveLength(1)
+    const trueArea = Math.PI * (R / 1000) ** 2 * 20 * 20
+    expect(areaMm(high, [20, 20])).toBeGreaterThan(trueArea * 0.97)
+    expect(areaMm(high, [20, 20])).toBeLessThan(trueArea * 1.03)
   })
 })
 

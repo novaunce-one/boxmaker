@@ -35,6 +35,16 @@ export function downloadZip(name: string, data: Uint8Array): void {
   triggerDownload(`${base}.zip`, new Blob([zip], { type: 'application/zip' }))
 }
 
+/** Download an image (data URL) directly as `name` — no .zip wrapper. */
+export function downloadImage(name: string, dataUrl: string): void {
+  const comma = dataUrl.indexOf(',')
+  const mime = /data:([^;]+)/.exec(dataUrl)?.[1] ?? 'image/jpeg'
+  const bin = atob(dataUrl.slice(comma + 1))
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  triggerDownload(name, new Blob([bytes], { type: mime }))
+}
+
 // --- project files (browser) ---------------------------------------------
 // Chromium's File System Access API lets Save overwrite the same file. Other
 // browsers fall back to a download (Save = re-download, Save As = ask a name).

@@ -1,5 +1,5 @@
 import { manifold } from './manifold'
-import { traceSmoothContours } from './image-trace'
+import { traceSmoothContours, TEXT_MAX_LONG_EDGE } from './image-trace'
 import { componentVolume } from './components'
 import { rebindFace } from './faces'
 import { validateMesh } from './validate'
@@ -54,7 +54,8 @@ export function engraveFace(
 
   /** Placement artwork in face mm, clipped to the margin; null if nothing is left. */
   const clippedArt = (pl: Placement): import('manifold-3d').CrossSection | null => {
-    const polys = contoursToMm(traceSmoothContours(pl.image, pl.cut, pl.size), pl)
+    const cap = pl.text ? TEXT_MAX_LONG_EDGE : undefined
+    const polys = contoursToMm(traceSmoothContours(pl.image, pl.cut, pl.size, cap), pl)
     if (polys.length === 0) return null
     let art = new CrossSection(polys, 'EvenOdd').simplify(SIMPLIFY_MM)
     art = art.intersect(clip)

@@ -7,6 +7,7 @@ import { Channels, type BoxmakerApi, type MenuCommand, type ProjectFile } from '
 const api: BoxmakerApi = {
   openStl: () => ipcRenderer.invoke(Channels.openStl),
   saveStl: (fileName, data) => ipcRenderer.invoke(Channels.saveStl, fileName, data),
+  saveImage: (fileName, data) => ipcRenderer.invoke(Channels.saveImage, fileName, data),
   loadTemplate: () => ipcRenderer.invoke(Channels.loadTemplate),
   openProject: () => ipcRenderer.invoke(Channels.openProject),
   saveProject: (suggestedName, data, filePath) =>

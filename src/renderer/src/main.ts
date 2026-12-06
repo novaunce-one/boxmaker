@@ -36,6 +36,7 @@ import {
 import {
   pickFile,
   downloadZip,
+  downloadImage,
   saveLastTemplate,
   loadLastTemplate,
   openProjectFile,
@@ -151,6 +152,42 @@ async function bootstrap(): Promise<void> {
     history.reset(EMPTY_PROJECT)
     savedState = history.state
     applyState(history.state)
+  }
+
+  /** Reset edits to a blank untitled project. Keeps the loaded box if `file` is
+   *  omitted; otherwise loads `file` as the new template. */
+  const startNewProject = (file?: StlFile): void => {
+    if (file) {
+      loadModel(file) // already resets to EMPTY_PROJECT + clears projectRef
+      return
+    }
+    // Blank project on the current template: drop all overlays and de-etch.
+    currentFace = null
+    editor.close()
+    projectRef = null
+    history.reset(EMPTY_PROJECT)
+    savedState = history.state
+    controls.setFacePicked(false)
+    applyState(history.state)
+  }
+
+  /** File → New Project: discard unsaved work and begin a fresh, untitled project. */
+  async function newProject(): Promise<void> {
+    if (!confirmDiscard()) return
+    // No box yet: a project needs a template, so prompt for one.
+    if (!templateFile) {
+      try {
+        const file = await loadTemplate()
+        if (!file) return
+        startNewProject(file)
+        if (!window.boxmaker) void saveLastTemplate(file)
+      } catch (err) {
+        console.error(err)
+        window.alert(`Could not load the template STL:\n\n${err instanceof Error ? err.message : String(err)}`)
+      }
+      return
+    }
+    startNewProject() // blank project on the currently loaded box
   }
 
   /** Serialize the project and write it (desktop dialog / browser file or download). */
@@ -307,6 +344,20 @@ async function bootstrap(): Promise<void> {
     onUndo: () => applyState(history.undo()),
     onRedo: () => applyState(history.redo()),
     onExport: () => exportModel(),
+    onExportImage: async ({ format, scale }) => {
+      if (pieces.length === 0) return
+      const dataUrl = viewer.captureImage(format, scale)
+      const base = (projectRef?.name ?? templateFile?.name ?? 'boxmaker').replace(/\.(boxmaker|stl)$/i, '')
+      const ext = format === 'png' ? 'png' : 'jpg'
+      const name = `${base || 'boxmaker'}.${ext}`
+      try {
+        if (window.boxmaker) await window.boxmaker.saveImage(name, dataUrlToBytes(dataUrl))
+        else downloadImage(name, dataUrl)
+      } catch (err) {
+        console.error(err)
+        window.alert(`Could not export the image:\n\n${err instanceof Error ? err.message : String(err)}`)
+      }
+    },
     onExportSettingsChange: (scale, hingeGapMm) => {
       const cur = history.state
       if (cur.exportScale === scale && cur.hingeGapMm === hingeGapMm) return
@@ -315,11 +366,16 @@ async function bootstrap(): Promise<void> {
       next.hingeGapMm = hingeGapMm
       history.push(next)
       applyState(next)
-    }
+    },
+    onNewProject: () => newProject()
   }, { fileMenu: !window.boxmaker })
 
   // Desktop: the native File menu (src/main/index.ts) drives these.
   window.boxmaker?.onMenuCommand((command) => {
+    if (command === 'new-project') {
+      void newProject()
+      return
+    }
     if (command === 'open-project') {
       void openProject()
       return
@@ -456,10 +512,12 @@ async function bootstrap(): Promise<void> {
     const mod = e.metaKey || e.ctrlKey
     if (!mod) return
     const key = e.key.toLowerCase()
-    // Cmd/Ctrl+S/O: on desktop the native menu owns these accelerators.
-    if (!window.boxmaker && (key === 's' || key === 'o')) {
-      e.preventDefault() // also suppresses the browser's own "save page" / open
-      if (key === 'o') {
+    // Cmd/Ctrl+N/S/O: on desktop the native menu owns these accelerators.
+    if (!window.boxmaker && (key === 's' || key === 'o' || key === 'n')) {
+      e.preventDefault() // also suppresses the browser's own new-window / save / open
+      if (key === 'n') {
+        void newProject()
+      } else if (key === 'o') {
         void openProject()
       } else {
         // Commit a half-typed number field first (its `change` fires on blur).
@@ -529,6 +587,14 @@ async function decodeImage(file: File): Promise<ImageSource> {
   const { data } = ctx.getImageData(0, 0, bmp.width, bmp.height)
   // Crop the empty margin so the placement box matches the visible image.
   return trimToContent({ width: bmp.width, height: bmp.height, rgba: data }, DEFAULT_CUT)
+}
+
+/** Decode a `data:` URL's base64 payload to raw bytes (for the desktop save bridge). */
+function dataUrlToBytes(dataUrl: string): Uint8Array {
+  const bin = atob(dataUrl.slice(dataUrl.indexOf(',') + 1))
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return bytes
 }
 
 bootstrap().catch((err) => {

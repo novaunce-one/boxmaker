@@ -1,5 +1,12 @@
 import { trimToContent } from '@core/image-trace'
-import { DEFAULT_CUT, type ImageSource, type Placement, type TextSpec, type Vec2 } from '@core/types'
+import { DEFAULT_CUT, TEXT_SMOOTHING_MM, type ImageSource, type Placement, type TextSpec, type Vec2 } from '@core/types'
+
+/** Starting raster density (px per mm). Small text stays this crisp. */
+const BASE_PX_PER_MM = 64
+/** Cap the rendered canvas's long edge so big words don't blow up memory. */
+const MAX_TEXT_CANVAS_PX = 2048
+/** Don't drop below this density, however long the word (keeps curves smooth). */
+const MIN_PX_PER_MM = 24
 
 /**
  * Render a text overlay to a raster `ImageSource` so it flows through the exact
@@ -13,7 +20,7 @@ import { DEFAULT_CUT, type ImageSource, type Placement, type TextSpec, type Vec2
  * true height on the box. The caller must ensure the font family is loaded
  * (built-ins are system fonts; uploaded fonts register via `FontRegistry`).
  */
-export function renderTextImage(spec: TextSpec, pxPerMm = 24): { image: ImageSource; sizeMm: Vec2 } {
+export function renderTextImage(spec: TextSpec, pxPerMm = resolveDensity(spec)): { image: ImageSource; sizeMm: Vec2 } {
   const fontPx = Math.max(1, spec.fontSizeMm * pxPerMm)
   const strokePx = Math.max(0, spec.thicknessMm * pxPerMm)
   const content = spec.content.length ? spec.content : ' '
@@ -61,7 +68,8 @@ export function renderTextImage(spec: TextSpec, pxPerMm = 24): { image: ImageSou
 
 /**
  * A centred text placement for a face (mirrors `createCenteredPlacement`): the
- * size comes from the rendered glyphs and the spec is kept for later editing.
+ * size comes from the rendered glyphs, cut starts at zero smoothing so curves
+ * stay crisp, and the spec is kept for later editing.
  */
 export function createTextPlacement(spec: TextSpec): Placement {
   const { image, sizeMm } = renderTextImage(spec)
@@ -70,9 +78,31 @@ export function createTextPlacement(spec: TextSpec): Placement {
     size: sizeMm,
     rotation: 0,
     image,
-    cut: { ...DEFAULT_CUT },
+    cut: { ...DEFAULT_CUT, smoothing: TEXT_SMOOTHING_MM },
     text: { ...spec }
   }
+}
+
+/**
+ * Choose a raster density (px per mm) so the glyph box lands near a high
+ * ~2048 px long edge: small text renders at the full `BASE_PX_PER_MM`, long
+ * words scale down just enough to fit `MAX_TEXT_CANVAS_PX` (never below
+ * `MIN_PX_PER_MM`). A cheap measure at the base density finds the box; the real
+ * draw in `renderTextImage` re-measures at the chosen density.
+ */
+function resolveDensity(spec: TextSpec): number {
+  const content = spec.content.length ? spec.content : ' '
+  const fontPx = Math.max(1, spec.fontSizeMm * BASE_PX_PER_MM)
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')!
+  ctx.font = `${fontPx}px "${cssFontFamily(spec.fontFamily)}"`
+  ctx.textBaseline = 'alphabetic'
+  const m = ctx.measureText(content)
+  const ascent = m.actualBoundingBoxAscent || fontPx * 0.8
+  const descent = m.actualBoundingBoxDescent || fontPx * 0.2
+  const longEdge = Math.max(m.width, ascent + descent) + BASE_PX_PER_MM // + rough padding
+  const density = BASE_PX_PER_MM * Math.min(1, MAX_TEXT_CANVAS_PX / Math.max(1, longEdge))
+  return Math.max(MIN_PX_PER_MM, density)
 }
 
 /** Guard the family name against breaking out of the CSS font string. */

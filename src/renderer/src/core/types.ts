@@ -109,6 +109,14 @@ export const DEFAULT_TEXT: TextSpec = {
   thicknessMm: 0
 }
 
+/**
+ * Outline smoothing (mm) a new text overlay starts with. 0 keeps glyph curves
+ * and corners crisp — text comes from clean vector fonts, so the de-stairstep
+ * blur that helps photographs (`DEFAULT_CUT.smoothing`) only softens it. The
+ * per-placement slider can still raise it.
+ */
+export const TEXT_SMOOTHING_MM = 0
+
 /** `etch` cuts the image into the surface; `emboss` raises it above the surface. */
 export type CutMode = 'etch' | 'emboss'
 

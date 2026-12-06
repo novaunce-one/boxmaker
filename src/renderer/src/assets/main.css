@@ -281,7 +281,8 @@ button.active {
 
 /* ---- Text fields & numeric inputs -------------------------------------- */
 input[type='number'],
-input[type='text'] {
+input[type='text'],
+select {
   font: inherit;
   font-size: 13px;
   color: var(--label);
@@ -293,10 +294,17 @@ input[type='text'] {
 }
 
 input[type='number']:focus,
-input[type='text']:focus {
+input[type='text']:focus,
+select:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3.5px var(--focus-ring);
+}
+
+/* Image export options: format + resolution selects share the field-row width. */
+.field-row select {
+  flex: 1;
+  min-width: 0;
 }
 
 input[type='range'] {

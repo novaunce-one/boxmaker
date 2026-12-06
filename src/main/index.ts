@@ -141,6 +141,7 @@ function buildMenu(): void {
     {
       label: 'File',
       submenu: [
+        { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: send('new-project') },
         { label: 'Open Project…', accelerator: 'CmdOrCtrl+O', click: send('open-project') },
         { label: 'Open Recent', submenu: recentSubmenu },
         { type: 'separator' },
@@ -181,6 +182,24 @@ function registerIpc(): void {
         title: 'Export STL',
         defaultPath: fileName,
         filters: [{ name: 'STL', extensions: ['stl'] }]
+      })
+      if (canceled || !filePath) return { canceled: true }
+      await writeFile(filePath, Buffer.from(data))
+      return { canceled: false, filePath }
+    }
+  )
+
+  ipcMain.handle(
+    Channels.saveImage,
+    async (_evt, fileName: string, data: Uint8Array): Promise<SaveResult> => {
+      const isPng = /\.png$/i.test(fileName)
+      const filter = isPng
+        ? { name: 'PNG image', extensions: ['png'] }
+        : { name: 'JPEG image', extensions: ['jpg', 'jpeg'] }
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        title: 'Export Image',
+        defaultPath: fileName,
+        filters: [filter]
       })
       if (canceled || !filePath) return { canceled: true }
       await writeFile(filePath, Buffer.from(data))

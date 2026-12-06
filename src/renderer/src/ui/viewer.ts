@@ -147,6 +147,33 @@ export class Viewer {
     loop()
   }
 
+  /**
+   * A snapshot (data URL) of the view exactly as shown — current angle, zoom,
+   * overlays, and cut geometry — minus the transient blue face-highlight.
+   *
+   * `format` is `'jpeg'` (solid background, smaller) or `'png'` (lossless; the
+   * scene background is opaque so there's no transparency either way). `scale`
+   * multiplies the drawing-buffer resolution (e.g. 2 for a crisper, print-sized
+   * image) just for the capture, then the on-screen size is restored. The render
+   * and `toDataURL` run in one synchronous tick, so real pixels come back without
+   * the renderer needing `preserveDrawingBuffer`.
+   */
+  captureImage(format: 'jpeg' | 'png' = 'jpeg', scale = 1, quality = 0.92): string {
+    const hadHighlight = this.highlightGroup.visible
+    this.highlightGroup.visible = false
+    const w = this.container.clientWidth
+    const h = this.container.clientHeight
+    try {
+      if (scale !== 1) this.renderer.setSize(w * scale, h * scale, false) // bigger buffer, same CSS size
+      this.updateCamera()
+      this.renderer.render(this.scene, this.camera)
+      return this.renderer.domElement.toDataURL(`image/${format}`, quality)
+    } finally {
+      this.highlightGroup.visible = hadHighlight
+      if (scale !== 1) this.resize() // restore the on-screen drawing buffer
+    }
+  }
+
   // --- picking ------------------------------------------------------------
 
   private handleClick(e: MouseEvent): void {

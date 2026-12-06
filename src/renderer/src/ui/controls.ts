@@ -6,6 +6,7 @@ import { MAX_EXPORT_SCALE, MIN_EXPORT_SCALE, type PreviewMode } from '@core/type
  */
 export interface ControlsCallbacks {
   onLoadTemplate: () => void | Promise<void>
+  onNewProject: () => void | Promise<void>
   onOpenProject: () => void | Promise<void>
   onSaveProject: () => void | Promise<void>
   onSaveProjectAs: () => void | Promise<void>
@@ -20,6 +21,8 @@ export interface ControlsCallbacks {
   onUndo: () => void
   onRedo: () => void
   onExport: () => void | Promise<void>
+  /** Save a snapshot of the current 3D view in the chosen format and resolution. */
+  onExportImage: (opts: { format: 'jpeg' | 'png'; scale: number }) => void | Promise<void>
   /** Export scale (fraction, 1 = 100%) or hinge-gap override (`null` = match template) changed. */
   onExportSettingsChange: (scale: number, hingeGapMm: number | null) => void
 }
@@ -33,6 +36,9 @@ export class Controls {
   private cutBtn!: HTMLButtonElement
   private deEtchBtn!: HTMLButtonElement
   private exportBtn!: HTMLButtonElement
+  private exportImageBtn!: HTMLButtonElement
+  private imageFormat!: HTMLSelectElement
+  private imageScale!: HTMLSelectElement
   private scaleInput!: HTMLInputElement
   private gapInput!: HTMLInputElement
   private exportHint!: HTMLElement
@@ -92,6 +98,24 @@ export class Controls {
     this.exportBtn = this.makeButton('Export STL…', () => void this.cb.onExport())
     this.exportBtn.classList.add('primary')
 
+    // Export a snapshot of the current 3D view (secondary action) with a
+    // format (JPG/PNG) and resolution (1×/2×) choice.
+    this.imageFormat = selectInput([
+      ['jpeg', 'JPG'],
+      ['png', 'PNG']
+    ])
+    this.imageScale = selectInput([
+      ['1', '1×'],
+      ['2', '2×']
+    ])
+    this.exportImageBtn = this.makeButton('Export Image…', () =>
+      void this.cb.onExportImage({
+        format: this.imageFormat.value as 'jpeg' | 'png',
+        scale: Number(this.imageScale.value)
+      })
+    )
+    const imageOptsRow = fieldRow('Image', this.imageFormat, this.imageScale)
+
     // Uniform scale applied at export; hinge gaps are re-opened afterwards.
     this.scaleInput = numberInput(MIN_EXPORT_SCALE * 100, MAX_EXPORT_SCALE * 100, 1)
     this.scaleInput.value = '100'
@@ -122,6 +146,8 @@ export class Controls {
       gapRow,
       this.exportHint,
       this.exportBtn,
+      imageOptsRow,
+      this.exportImageBtn,
       fileInput
     )
     this.selectMode('overlay')
@@ -147,6 +173,7 @@ export class Controls {
 
   private updateExportEnabled(): void {
     this.exportBtn.disabled = !this.modelLoaded || this.exportBusy
+    this.exportImageBtn.disabled = !this.modelLoaded
   }
 
   /** Reflect the project's export settings in the fields (after load / undo / redo). */
@@ -223,6 +250,7 @@ export class Controls {
       return b
     }
 
+    item('New project', `${mod}N`, () => this.cb.onNewProject())
     item('Open project…', `${mod}O`, () => this.cb.onOpenProject())
 
     // Open Recent — up to 4, refreshed each time the menu opens.
@@ -337,11 +365,22 @@ function numberInput(min: number, max: number, step: number): HTMLInputElement {
   return el
 }
 
-function fieldRow(text: string, input: HTMLInputElement): HTMLElement {
+function fieldRow(text: string, ...controls: HTMLElement[]): HTMLElement {
   const row = document.createElement('label')
   row.className = 'field-row'
   const name = document.createElement('span')
   name.textContent = text
-  row.append(name, input)
+  row.append(name, ...controls)
   return row
+}
+
+function selectInput(options: [value: string, label: string][]): HTMLSelectElement {
+  const el = document.createElement('select')
+  for (const [value, label] of options) {
+    const opt = document.createElement('option')
+    opt.value = value
+    opt.textContent = label
+    el.appendChild(opt)
+  }
+  return el
 }

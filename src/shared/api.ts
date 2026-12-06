@@ -32,6 +32,7 @@ export interface ProjectFile {
 export const Channels = {
   openStl: 'stl:open',
   saveStl: 'stl:save',
+  saveImage: 'image:save',
   loadTemplate: 'template:load',
   openProject: 'project:open',
   saveProject: 'project:save',
@@ -40,7 +41,7 @@ export const Channels = {
 } as const
 
 /** Actions the native File menu asks the renderer to perform. */
-export type MenuCommand = 'open-project' | 'save-project' | 'save-project-as'
+export type MenuCommand = 'new-project' | 'open-project' | 'save-project' | 'save-project-as'
 
 /**
  * The API surfaced to the renderer via `contextBridge`. In the browser-only
@@ -51,6 +52,8 @@ export interface BoxmakerApi {
   openStl(): Promise<StlFile | null>
   /** Open a save dialog and write `data` as a .stl file. */
   saveStl(fileName: string, data: Uint8Array): Promise<SaveResult>
+  /** Open a save dialog and write `data` as a .jpg image. */
+  saveImage(fileName: string, data: Uint8Array): Promise<SaveResult>
   /**
    * Load the bundled template jewelry-box STL shipped with the app. If no
    * template is bundled (resources/template.stl absent), falls back to an

@@ -9,6 +9,14 @@ import type { CutSettings, ImageSource, Placement, Vec2 } from './types'
 
 const DEFAULT_MAX_LONG_EDGE = 400
 
+/**
+ * Trace cap for text overlays. Text is rendered at high resolution from clean
+ * vector fonts, so keeping a 1600 px long edge (vs the 400 px photo default)
+ * preserves crisp curves and corners through marching squares. The post-trace
+ * `simplify` (engrave.ts) thins the extra points, so the boolean stays cheap.
+ */
+export const TEXT_MAX_LONG_EDGE = 1600
+
 export interface BinaryMask {
   width: number
   height: number
@@ -424,7 +432,7 @@ const previewCache = new WeakMap<ImageSource, Map<string, Contour[]>>()
  * size through the cell width, so a sliver of resize needn't retrace). Geometry
  * (`engraveFace`) uses the exact, uncached `traceSmoothContours`.
  */
-export function previewContours(pl: Pick<Placement, 'image' | 'size' | 'cut'>): Contour[] {
+export function previewContours(pl: Pick<Placement, 'image' | 'size' | 'cut' | 'text'>): Contour[] {
   const bucket = sizeBucket(pl.size[0])
   const key = previewKey(pl)
   let perImage = previewCache.get(pl.image)
@@ -432,7 +440,8 @@ export function previewContours(pl: Pick<Placement, 'image' | 'size' | 'cut'>): 
   let rings = perImage.get(key)
   if (!rings) {
     const w = Math.pow(1.15, bucket)
-    rings = traceSmoothContours(pl.image, pl.cut, [w, w * (pl.size[1] / pl.size[0])])
+    const cap = pl.text ? TEXT_MAX_LONG_EDGE : DEFAULT_MAX_LONG_EDGE
+    rings = traceSmoothContours(pl.image, pl.cut, [w, w * (pl.size[1] / pl.size[0])], cap)
     if (perImage.size >= 12) perImage.clear() // bound memory while a slider is scrubbed
     perImage.set(key, rings)
   }

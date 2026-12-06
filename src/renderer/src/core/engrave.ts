@@ -1,6 +1,6 @@
 import { manifold } from './manifold'
 import { traceSmoothContours, TEXT_MAX_LONG_EDGE } from './image-trace'
-import { componentVolume } from './components'
+import { componentVolume, weldVertices } from './components'
 import { rebindFace } from './faces'
 import { validateMesh } from './validate'
 import { repairMesh } from './repair'
@@ -30,6 +30,14 @@ type Mat4 = [
 /** Vertex-thinning tolerance for traced outlines, in mm (the smoothing itself happens in the trace). */
 const SIMPLIFY_MM = 0.02
 
+/**
+ * Morphological-close radius (mm) applied to artwork to erase zero-width pinch
+ * points where two cut regions touch at a single point — which would otherwise
+ * make the etched solid non-manifold once a slicer welds coincident vertices.
+ * Well below the nozzle diameter, so glyph/edge shape is visually unchanged.
+ */
+const PINCH_FIX_MM = 0.02
+
 const START_EPS = 0.01 // mm the cutter starts outside the surface
 
 export function engraveFace(
@@ -58,6 +66,12 @@ export function engraveFace(
     const polys = contoursToMm(traceSmoothContours(pl.image, pl.cut, pl.size, cap), pl)
     if (polys.length === 0) return null
     let art = new CrossSection(polys, 'EvenOdd').simplify(SIMPLIFY_MM)
+    // Remove zero-width pinches where two cut regions kiss at a single point
+    // (common in text outlines). A tiny morphological "close" (dilate then erode
+    // by PINCH_FIX_MM) merges such point-contacts into a hair-width neck so the
+    // etched solid stays manifold once a slicer welds coincident vertices. The
+    // radius is far below the nozzle, so glyph shape is visually unchanged.
+    art = art.offset(PINCH_FIX_MM, 'Round').offset(-PINCH_FIX_MM, 'Round').simplify(SIMPLIFY_MM)
     art = art.intersect(clip)
     if (art.area() <= 0) {
       warnings.push('A placement is entirely outside the face margin and was skipped.')
@@ -334,19 +348,76 @@ export function toManifold(mesh: IndexedMesh): import('manifold-3d').Manifold {
 export function fromManifold(solid: import('manifold-3d').Manifold): IndexedMesh {
   const mesh = solid.getMesh()
   const n = mesh.numProp
-  let vertices: Float32Array
-  if (n === 3) {
-    vertices = new Float32Array(mesh.vertProperties)
-  } else {
-    const count = mesh.vertProperties.length / n
-    vertices = new Float32Array(count * 3)
-    for (let i = 0; i < count; i++) {
-      vertices[i * 3] = mesh.vertProperties[i * n]
-      vertices[i * 3 + 1] = mesh.vertProperties[i * n + 1]
-      vertices[i * 3 + 2] = mesh.vertProperties[i * n + 2]
+  const count = mesh.vertProperties.length / n
+  const vertices = new Float32Array(count * 3)
+  for (let i = 0; i < count; i++) {
+    vertices[i * 3] = mesh.vertProperties[i * n]
+    vertices[i * 3 + 1] = mesh.vertProperties[i * n + 1]
+    vertices[i * 3 + 2] = mesh.vertProperties[i * n + 2]
+  }
+  // manifold splits vertices at property/normal seams for rendering, leaving the
+  // *render* mesh non-watertight by index (coincident verts with distinct ids).
+  // `mergeFromVert → mergeToVert` map those back to the welded, guaranteed
+  // 2-manifold topology. Applying it is what keeps an exported STL free of the
+  // "non-manifold edge" a slicer finds when it welds those coincident verts.
+  const m = mesh as unknown as { mergeFromVert?: Uint32Array; mergeToVert?: Uint32Array }
+  const indices = new Uint32Array(mesh.triVerts)
+  if (m.mergeFromVert && m.mergeToVert && m.mergeFromVert.length) {
+    const remap = new Uint32Array(count)
+    for (let i = 0; i < count; i++) remap[i] = i
+    for (let i = 0; i < m.mergeFromVert.length; i++) remap[m.mergeFromVert[i]] = m.mergeToVert[i]
+    for (let i = 0; i < indices.length; i++) indices[i] = remap[indices[i]]
+  }
+  return { vertices, indices }
+}
+
+/** Position-weld an indexed mesh (merge coincident verts) the way a slicer does. */
+function weldIndexed(mesh: IndexedMesh, tolerance = 1e-4): IndexedMesh {
+  const triangleCount = mesh.indices.length / 3
+  const positions = new Float32Array(triangleCount * 9)
+  for (let t = 0; t < triangleCount; t++) {
+    for (let k = 0; k < 3; k++) {
+      const vi = mesh.indices[t * 3 + k]
+      positions[t * 9 + k * 3] = mesh.vertices[vi * 3]
+      positions[t * 9 + k * 3 + 1] = mesh.vertices[vi * 3 + 1]
+      positions[t * 9 + k * 3 + 2] = mesh.vertices[vi * 3 + 2]
     }
   }
-  return { vertices, indices: new Uint32Array(mesh.triVerts) }
+  return weldVertices({ positions, triangleCount }, tolerance)
+}
+
+/**
+ * Make each piece watertight-manifold in the topology a slicer sees (SPEC §2
+ * FR-REPAIR / FR-EXP-3). A manifold boolean can leave a pinch — two etch-pocket
+ * walls meeting along one edge — that is fine in manifold's split-vertex output
+ * but becomes a **non-manifold edge** (and "reversed faces") once the slicer
+ * welds coincident vertices, which is the Bambu/Cura error users hit.
+ *
+ * For each piece: weld coincident vertices (the slicer's view). If that is
+ * already edge/vertex/orientation-manifold, keep the original mesh untouched
+ * (pass-through template pieces stay byte-stable). Otherwise re-import the
+ * welded soup through manifold-3d, which re-derives a guaranteed 2-manifold, and
+ * keep it only if it validates clean; else fall back to the welded mesh.
+ */
+export function cleanForSlicer(pieces: MeshPiece[]): MeshPiece[] {
+  const { Manifold, Mesh } = manifold()
+  const slicerClean = (d: ReturnType<typeof validateMesh>): boolean =>
+    d.nonManifoldEdges === 0 && d.inconsistentlyOrientedEdges === 0 && d.nonManifoldVertices === 0
+  return pieces.map((p) => {
+    const welded = weldIndexed(p.mesh)
+    if (slicerClean(validateMesh(welded))) return p // already fine — don't disturb it
+    try {
+      const solid = Manifold.ofMesh(new Mesh({ numProp: 3, vertProperties: welded.vertices, triVerts: welded.indices }))
+      const status = (solid as unknown as { status?: () => unknown }).status?.()
+      if (status === undefined || status === 0 || status === 'NoError') {
+        const fixed = fromManifold(solid)
+        if (slicerClean(validateMesh(weldIndexed(fixed)))) return { id: p.id, mesh: fixed }
+      }
+    } catch {
+      /* fall through to the welded mesh */
+    }
+    return { id: p.id, mesh: welded }
+  })
 }
 
 /** Union of the face's triangles projected into (u,v) mm relative to origin. */

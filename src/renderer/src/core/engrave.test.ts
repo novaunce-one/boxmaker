@@ -84,6 +84,29 @@ describe('engraveFace (real cut)', () => {
     expect(after).toBeGreaterThan(0)
     expect(after).toBeLessThan(pieceBefore) // material was removed
   })
+
+  it('stays manifold when a slicer welds vertices, even for a pinching cut', () => {
+    // Two diagonally-opposite black blocks that touch at one corner — a saddle
+    // that makes two etch pockets kiss at a vertical edge. Without the pinch fix
+    // this is a non-manifold edge once coincident vertices are welded (the Bambu
+    // "non-manifold edge / reversed faces" error).
+    const image = diagonalBlocksImage()
+    const placement = {
+      center: [0, 0] as [number, number],
+      size: [10, 10] as [number, number],
+      rotation: 0,
+      image,
+      cut: { ...DEFAULT_CUT, depth: 1, smoothing: 0 }
+    }
+    const { piece } = engraveFace(unitCube(20), topFace(), [placement], 2)
+
+    // Index topology AND the slicer's position-welded topology must be clean.
+    const welded = weldByPosition(piece.mesh)
+    const d = validateMesh(welded)
+    expect(d.nonManifoldEdges).toBe(0)
+    expect(d.inconsistentlyOrientedEdges).toBe(0)
+    expect(d.nonManifoldVertices).toBe(0)
+  })
 })
 
 describe('smoothRegion (de-etch)', () => {
@@ -281,6 +304,37 @@ function centeredPlacement(w: number, h: number, depth = 1): import('./types').P
     image: solidBlackImage(16, 16),
     cut: { ...DEFAULT_CUT, depth }
   }
+}
+
+/** Two black quadrants touching only at the centre (top-left + bottom-right). */
+function diagonalBlocksImage(n = 16): ImageSource {
+  const rgba = new Uint8ClampedArray(n * n * 4)
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const half = n / 2
+      const black = (x < half && y < half) || (x >= half && y >= half)
+      const o = (y * n + x) * 4
+      rgba[o] = rgba[o + 1] = rgba[o + 2] = black ? 0 : 255
+      rgba[o + 3] = 255
+    }
+  }
+  return { width: n, height: n, rgba }
+}
+
+/** Weld a piece's vertices by rounded position, the way a slicer merges them. */
+function weldByPosition(mesh: MeshPiece['mesh'], q = 1e4): MeshPiece['mesh'] {
+  const map = new Map<string, number>()
+  const verts: number[] = []
+  const indices = new Uint32Array(mesh.indices.length)
+  for (let i = 0; i < mesh.indices.length; i++) {
+    const vi = mesh.indices[i]
+    const x = mesh.vertices[vi * 3], y = mesh.vertices[vi * 3 + 1], z = mesh.vertices[vi * 3 + 2]
+    const key = `${Math.round(x * q)},${Math.round(y * q)},${Math.round(z * q)}`
+    let idx = map.get(key)
+    if (idx === undefined) { idx = verts.length / 3; verts.push(x, y, z); map.set(key, idx) }
+    indices[i] = idx
+  }
+  return { vertices: new Float32Array(verts), indices }
 }
 
 function solidBlackImage(w: number, h: number): ImageSource {

@@ -10,7 +10,7 @@ import { weldVertices, connectedComponents } from '@core/components'
 import { sameFace } from '@core/faces'
 import { trimToContent } from '@core/image-trace'
 import { History } from '@core/history'
-import { applyProject } from '@core/engrave'
+import { applyProject, cleanForSlicer } from '@core/engrave'
 import { prepareForExport } from '@core/export'
 import { applyExportScale, measureExactGap, scaleMeshes } from '@core/scale-export'
 import {
@@ -425,7 +425,11 @@ async function bootstrap(): Promise<void> {
       }
       const scaled = applyExportScale(engraved, scale, target)
 
-      const result = prepareForExport(scaled.pieces, {
+      // Make every piece watertight-manifold in the topology a slicer sees, so
+      // the STL carries no non-manifold edge / reversed face (Bambu, Cura…).
+      const slicerReady = cleanForSlicer(scaled.pieces)
+
+      const result = prepareForExport(slicerReady, {
         minClearanceMm: MIN_CLEARANCE_MM,
         reference: scale === 1 ? pieces : scaleMeshes(pieces, scale)
       })

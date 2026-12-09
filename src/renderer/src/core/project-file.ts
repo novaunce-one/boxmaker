@@ -76,7 +76,8 @@ export async function serializeProject(doc: ProjectDocument, encode: ImageEncode
         rotation: pl.rotation,
         cut: { ...pl.cut },
         image: await imageId(pl.image),
-        ...(pl.text ? { text: { ...pl.text } } : {})
+        ...(pl.text ? { text: { ...pl.text } } : {}),
+        ...(pl.tiled ? { tiled: true } : {})
       })
     }
     faces.push({ face: faceToJson(fw.face), placements })
@@ -152,6 +153,7 @@ export async function deserializeProject(text: string, decode: ImageDecoder): Pr
           cut: cutFromJson(pl.cut)
         }
         if (pl.text !== undefined) placement.text = textFromJson(pl.text)
+        if (pl.tiled === true) placement.tiled = true
         return placement
       })
     }

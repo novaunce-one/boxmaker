@@ -1,6 +1,6 @@
 import * as THREE from 'three'
-import { previewContours, type BinaryMask, type Contour } from '@core/image-trace'
-import type { ProjectState, Vec2, Vec3 } from '@core/types'
+import { previewContours, previewKey, type BinaryMask, type Contour } from '@core/image-trace'
+import type { FacePlane, ImageSource, Placement, ProjectState, Vec2, Vec3 } from '@core/types'
 
 /**
  * View 1 — the fast "overlay" preview (SPEC §2 FR-VIEW): the thresholded image
@@ -38,15 +38,30 @@ const RAISED_COLOR: readonly [number, number, number] = [255, 205, 90]
 
 const v3 = (v: Vec3): THREE.Vector3 => new THREE.Vector3(v[0], v[1], v[2])
 
-/** Build a THREE group of overlay decals for the whole project (browser only). */
-export function buildOverlayGroup(state: ProjectState): THREE.Group {
+/**
+ * Build a THREE group of overlay decals for the whole project (browser only).
+ * `clipFor` optionally returns world-space clipping planes for a face so the
+ * decals are cropped to the face (edge tiles are "cut to fit", matching the cut
+ * preview); requires `renderer.localClippingEnabled = true`.
+ */
+export function buildOverlayGroup(
+  state: ProjectState,
+  clipFor?: (face: FacePlane) => THREE.Plane[] | null
+): THREE.Group {
   const group = new THREE.Group()
   group.name = 'overlay'
-  for (const fw of state.faces) {
-    const { origin, u, v, normal } = fw.face
-    for (const pl of fw.placements) {
-      // Drawn from the smoothed outline that will actually be cut / raised.
-      const tex = new THREE.CanvasTexture(
+  // Identical tiles (same art + size + cut) share one texture, so covering a
+  // face with many copies stays cheap (one trace + one CanvasTexture, N planes).
+  // Keyed by the *image itself* first — `previewKey` omits image identity, so
+  // two different overlays with the same cut settings must not share a texture.
+  const texCache = new Map<ImageSource, Map<string, THREE.CanvasTexture>>()
+  const textureFor = (pl: Placement): THREE.CanvasTexture => {
+    let perImage = texCache.get(pl.image)
+    if (!perImage) texCache.set(pl.image, (perImage = new Map()))
+    const key = `${previewKey(pl)}|${pl.cut.mode}`
+    let tex = perImage.get(key)
+    if (!tex) {
+      tex = new THREE.CanvasTexture(
         contoursToCanvas(
           previewContours(pl),
           pl.size,
@@ -55,9 +70,18 @@ export function buildOverlayGroup(state: ProjectState): THREE.Group {
         )
       )
       tex.colorSpace = THREE.SRGBColorSpace
+      perImage.set(key, tex)
+    }
+    return tex
+  }
+
+  for (const fw of state.faces) {
+    const { origin, u, v, normal } = fw.face
+    const clippingPlanes = clipFor?.(fw.face) ?? null
+    for (const pl of fw.placements) {
       const mesh = new THREE.Mesh(
         new THREE.PlaneGeometry(pl.size[0], pl.size[1]),
-        new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+        new THREE.MeshBasicMaterial({ map: textureFor(pl), transparent: true, depthWrite: false, clippingPlanes })
       )
       // Orient the plane: local X→u, Y→v, Z→normal; then in-plane rotation.
       mesh.quaternion.setFromRotationMatrix(

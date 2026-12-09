@@ -1,4 +1,4 @@
-import type { FacePlane, IndexedMesh, Vec3 } from './types'
+import type { FacePlane, IndexedMesh, Rect2, Vec3 } from './types'
 
 /**
  * Face detection and the face coordinate frame (docs/PLAN.md §4).
@@ -9,6 +9,29 @@ import type { FacePlane, IndexedMesh, Vec3 } from './types'
  */
 
 const EPS = 1e-6
+
+/** Axis-aligned (u, v) mm bounds of a face: its triangles projected onto the plane. */
+export function faceUvBounds(mesh: IndexedMesh, face: FacePlane): Rect2 {
+  let minU = Infinity,
+    minV = Infinity,
+    maxU = -Infinity,
+    maxV = -Infinity
+  for (const t of face.triangles) {
+    for (let k = 0; k < 3; k++) {
+      const vi = mesh.indices[t * 3 + k]
+      const dx = mesh.vertices[vi * 3] - face.origin[0]
+      const dy = mesh.vertices[vi * 3 + 1] - face.origin[1]
+      const dz = mesh.vertices[vi * 3 + 2] - face.origin[2]
+      const u = dx * face.u[0] + dy * face.u[1] + dz * face.u[2]
+      const v = dx * face.v[0] + dy * face.v[1] + dz * face.v[2]
+      if (u < minU) minU = u
+      if (u > maxU) maxU = u
+      if (v < minV) minV = v
+      if (v > maxV) maxV = v
+    }
+  }
+  return { min: [minU, minV], max: [maxU, maxV] }
+}
 
 function cross(a: Vec3, b: Vec3): Vec3 {
   return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]

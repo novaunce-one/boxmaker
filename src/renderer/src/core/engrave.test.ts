@@ -85,6 +85,29 @@ describe('engraveFace (real cut)', () => {
     expect(after).toBeLessThan(pieceBefore) // material was removed
   })
 
+  it('batches many same-depth tiles into one clean cut (cover-face)', () => {
+    // Four separate 6×6 pockets (a mini "cover" grid) at the same depth.
+    const img = solidBlackImage(16, 16)
+    const mk = (cx: number, cy: number): Placement => ({
+      center: [cx, cy],
+      size: [6, 6],
+      rotation: 0,
+      image: img,
+      cut: { ...DEFAULT_CUT, depth: 1, smoothing: 0 }
+    })
+    const tiles = [mk(-4, -4), mk(4, -4), mk(-4, 4), mk(4, 4)]
+    const { piece, warnings } = engraveFace(unitCube(20), topFace(), tiles, 2)
+
+    expect(warnings).toHaveLength(0)
+    const after = componentVolume(piece.mesh)
+    expect(after).toBeGreaterThan(0)
+    expect(after).toBeLessThan(componentVolume(unitCube(20).mesh)) // material removed
+    // Clean in the slicer's position-welded topology.
+    const d = validateMesh(weldByPosition(piece.mesh))
+    expect(d.nonManifoldEdges).toBe(0)
+    expect(d.inconsistentlyOrientedEdges).toBe(0)
+  })
+
   it('stays manifold when a slicer welds vertices, even for a pinching cut', () => {
     // Two diagonally-opposite black blocks that touch at one corner — a saddle
     // that makes two etch pockets kiss at a vertical edge. Without the pinch fix

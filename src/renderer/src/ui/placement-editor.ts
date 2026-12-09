@@ -1,5 +1,6 @@
 import { previewContours, previewKey } from '@core/image-trace'
 import { freeSpace, wallThickness } from '@core/engrave'
+import { coverFaceTiles } from '@core/tiling'
 import { contoursToCanvas } from './preview-overlay'
 import { renderTextImage } from './text-image'
 import {
@@ -353,6 +354,10 @@ export class PlacementEditor {
         this.selected = i
         this.render()
       })
+      const cover = document.createElement('button')
+      cover.textContent = 'Cover'
+      cover.title = 'Fill the whole face with touching copies of this overlay (edges cut to fit)'
+      cover.addEventListener('click', () => this.coverFace(i))
       const copy = document.createElement('button')
       copy.textContent = 'Copy'
       copy.title = 'Copy this overlay (then Paste it on this or another face)'
@@ -367,10 +372,39 @@ export class PlacementEditor {
       })
       const actions = document.createElement('span')
       actions.className = 'editor-row-actions'
-      actions.append(copy, del)
+      actions.append(cover, copy, del)
       row.append(label, actions)
       this.list.appendChild(row)
     })
+  }
+
+  /**
+   * Fill the face with touching copies of overlay #index (keeps existing
+   * overlays). Copies overhang the margin and are cropped to the face shape by
+   * the engrave clip, so the face is covered completely and "cut to fit".
+   */
+  private coverFace(index: number): void {
+    const src = this.placements[index]
+    if (!src || !this.face) return
+    // Snapshot the template before we strip (the clicked overlay may itself be a
+    // tile from a previous Cover). The grid is phase-aligned to it, so a copy
+    // lands exactly where it is — it becomes the first tile.
+    const template = clonePlacement(src)
+    const { tiles, truncated } = coverFaceTiles(template, this.bbox, this.marginMm)
+    if (tiles.length === 0) return
+    // Replace the clicked overlay and any previous tiling with the new grid
+    // (so nothing overlaps); keep every other overlay.
+    this.placements = this.placements.filter((p, i) => i !== index && !p.tiled)
+    this.placements.push(...tiles)
+    this.selected = this.placements.length - 1
+    this.render()
+    this.commit()
+    if (truncated) {
+      window.alert(
+        `This overlay is small relative to the face, so the number of copies was capped. ` +
+          `Make it larger before Cover for a cleaner, faster pattern.`
+      )
+    }
   }
 
   /** Copy placement #index to the clipboard (paste it on this or another face). */
@@ -883,7 +917,8 @@ function clonePlacement(p: Placement): Placement {
     rotation: p.rotation,
     image: p.image,
     cut: { ...p.cut },
-    ...(p.text ? { text: { ...p.text } } : {})
+    ...(p.text ? { text: { ...p.text } } : {}),
+    ...(p.tiled ? { tiled: true } : {})
   }
 }
 

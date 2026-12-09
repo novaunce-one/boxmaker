@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { detectFace, findSeedTriangle, rebindFace } from '@core/faces'
+import { detectFace, findSeedTriangle, rebindFace, faceUvBounds } from '@core/faces'
 import { engraveFace, smoothRegion } from '@core/engrave'
 import type { FacePlane, IndexedMesh, MeshPiece, PreviewMode, ProjectState, Rect2 } from '@core/types'
 import { buildOverlayGroup } from './preview-overlay'
@@ -61,6 +61,7 @@ export class Viewer {
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.localClippingEnabled = true // overlay decals clip to the face
     this.container.appendChild(this.renderer.domElement)
 
     this.selectionDiv = document.createElement('div')
@@ -126,12 +127,45 @@ export class Viewer {
     this.renderer.domElement.style.cursor = on ? 'crosshair' : ''
   }
 
+  /**
+   * Four world-space clipping planes bounding the face's margin-inset rectangle,
+   * so overlay decals are cropped to the face (edge tiles "cut to fit"). Returns
+   * null if the piece/face can't be measured. Approximates non-rectangular faces
+   * by their (u,v) bounding box; the Cut preview clips to the exact polygon.
+   */
+  private faceClipPlanes(face: FacePlane, marginMm: number): THREE.Plane[] | null {
+    const entry = this.pieces.get(face.pieceId)
+    if (!entry) return null
+    const bb = faceUvBounds(entry.original, face)
+    const minU = bb.min[0] + marginMm,
+      maxU = bb.max[0] - marginMm,
+      minV = bb.min[1] + marginMm,
+      maxV = bb.max[1] - marginMm
+    if (maxU <= minU || maxV <= minV) return null
+    const o = new THREE.Vector3(face.origin[0], face.origin[1], face.origin[2])
+    const U = new THREE.Vector3(face.u[0], face.u[1], face.u[2])
+    const V = new THREE.Vector3(face.v[0], face.v[1], face.v[2])
+    // A fragment is kept only inside ALL planes (intersection); each plane's
+    // normal points toward the kept side.
+    const plane = (normal: THREE.Vector3, atU: number, atV: number): THREE.Plane =>
+      new THREE.Plane().setFromNormalAndCoplanarPoint(
+        normal,
+        o.clone().addScaledVector(U, atU).addScaledVector(V, atV)
+      )
+    return [
+      plane(U.clone(), minU, 0), // u ≥ minU
+      plane(U.clone().negate(), maxU, 0), // u ≤ maxU
+      plane(V.clone(), 0, minV), // v ≥ minV
+      plane(V.clone().negate(), 0, maxV) // v ≤ maxV
+    ]
+  }
+
   /** Re-render the active preview from project state (every edit/undo/redo). */
   renderPreview(state: ProjectState): void {
     this.clearOverlay()
     this.applySmoothedBase(state) // fold de-etch into each piece's base geometry
     if (this.previewMode === 'overlay') {
-      this.overlayGroup = buildOverlayGroup(state)
+      this.overlayGroup = buildOverlayGroup(state, (face) => this.faceClipPlanes(face, state.marginMm))
       this.scene.add(this.overlayGroup)
     } else {
       this.scheduleCut(state)

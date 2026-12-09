@@ -81,6 +81,10 @@ export function engraveFace(
   }
 
   // Etches first, then embosses, so raised art is never cut by an etch beneath it.
+  // Artwork at the same (wall-capped) depth is unioned into one cutter and
+  // subtracted once — so covering a face with many tiles is a single boolean,
+  // not one per tile. Different depths keep their own cutter.
+  const byDepth = new Map<number, import('manifold-3d').CrossSection>()
   for (const pl of placements) {
     if (pl.cut.mode === 'emboss') continue
     const art = clippedArt(pl)
@@ -99,6 +103,11 @@ export function engraveFace(
       warnings.push('A placement was skipped: the wall is too thin to cut (WARN-DEPTH).')
       continue
     }
+    const key = Math.round(depth * 1000) / 1000 // bucket to 1 µm
+    const prev = byDepth.get(key)
+    byDepth.set(key, prev ? prev.add(art) : art)
+  }
+  for (const [depth, art] of byDepth) {
     const cutter = extrudeInward(art, depth + START_EPS, face, START_EPS)
     solid = solid.subtract(cutter)
   }
